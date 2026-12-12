@@ -10,11 +10,11 @@
 ## 要点
 
 - **VSC3 は一切改造していません。** VSC3 のファイルもプログラムも元のままで、エミュレーション層（Wine と同じ考え方）の上で動きます。
-- **エミュレーション層は、VSC3 の使用許諾契約に触れないように作りました。**（契約は、改変やリバースエンジニアリング・逆コンパイル・逆アセンブルによる二次的著作物の作成を禁止しています）
+- **エミュレーション層は、VSC3 の使用許諾契約に触れないよう配慮して作りました。**（契約は、改変やリバースエンジニアリング・逆コンパイル・逆アセンブルによる二次的著作物の作成を禁止しています）
 - **このリポジトリのコードに VSC3 のコードやデータは含まれていません。** VSC3 についての情報は、公開資料と、VSC3 を外から動かして見た OS の呼び出しだけで確かめています（[doc/SOURCES.txt](doc/SOURCES.txt)）。
 - **Roland のファイルは含まれていません。** インストール時に、利用者自身の VSC3 CD-ROM とアップデータ（VSC323U.exe）から取り出して使います。
 - Roland 株式会社とは関係のない、個人の非公式ツールです。無保証です。
-- バーチャル・サウンド・キャンバス 3.** -> 3.23アップデート・プログラム (VSC323U.exe) はRolandのホームページからダウンロードできます。 https://www.roland.com/jp/
+- VSC 3.x → 3.23 アップデート・プログラム（VSC323U.exe）は、Roland のホームページからダウンロードできます。 https://www.roland.com/jp/
 
 <img width="413" height="266" alt="image" src="https://github.com/user-attachments/assets/7ee0b190-f359-41f5-bea4-4fdcf3eec580" />
 
@@ -30,6 +30,15 @@
 
 使い方の詳細は [doc/README.txt](doc/README.txt) を見てください。
 
+## インストール
+
+1. [Releases](https://github.com/tamanegitaro/LegacySynthWrapper/releases) から `LegacySynthWrapper-Setup-<version>.zip` をダウンロードして展開します。
+2. `LegacySynthWrapper-Setup-<version>.exe` を実行します（管理者権限が必要です）。
+3. 「VSC3 の取り出し元」で、VSC3 の CD ドライブと VSC323U.exe を指定します。
+4. 完了画面の「VSC を開始する」で、VSC のヘルパーアイコンが常駐します。
+
+署名のない個人ビルドのため、SmartScreen やウイルス対策ソフトが警告を出すことがあります。
+
 ## 必要なもの
 
 - VSC3 の CD-ROM
@@ -39,15 +48,15 @@
 ## VSC3の入手方法
 
 Roland Virtual Sound Canvas 3（VSC3）は、単体のパッケージを高値で買う必要はありません。
-VSC3は、RolandやEDIROLのいろいろな機材やソフトに同梱されていました。
+VSC3は、RolandやEDIROLの機材や、他社の音楽ソフトに同梱されていました。
 
 ### VSC3が同梱されていた製品（Windows版・国内版）
 
 | 種類 | 製品名 | 同梱バージョン | 備考 |
 |------|--------|----------------|------|
 | ハードウェア | EDIROL UA-3D | 3.2 | |
-| ハードウェア | EDIROL UA-3FX | | |
-| ハードウェア | EDIROL UA-4FX | 3.0? | 初期版のみ |
+| ハードウェア | EDIROL UA-3FX | 不明 | |
+| ハードウェア | EDIROL UA-4FX | 不明 | 初期版のみ |
 | ソフトウェア | Singer Song Writer Lite 3.0 for Windows | 3.0 | |
 | ソフトウェア | Singer Song Writer Lite 4.0〜6.0 | 3.2 | |
 
