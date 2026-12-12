@@ -4,6 +4,8 @@
 
 *An unofficial tool that runs your own copy of Roland Virtual Sound Canvas 3 (VSC3) unmodified on 64-bit Windows 10/11, on top of a small Wine-style emulation layer. Not affiliated with Roland Corporation. No Roland files are included.*
 
+<img width="750" height="614" alt="image" src="https://github.com/user-attachments/assets/97fbe3e1-493a-4fb3-b6e5-8ab3730f9213" />
+
 ## 要点
 
 - **VSC3 は一切改造していません。** VSC3 のファイルもプログラムも元のままで、エミュレーション層（Wine と同じ考え方）の上で動きます。
