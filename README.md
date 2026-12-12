@@ -13,6 +13,7 @@
 - **このリポジトリのコードに VSC3 のコードやデータは含まれていません。** VSC3 についての情報は、公開資料と、VSC3 を外から動かして見た OS の呼び出しだけで確かめています（[doc/SOURCES.txt](doc/SOURCES.txt)）。
 - **Roland のファイルは含まれていません。** インストール時に、利用者自身の VSC3 CD-ROM とアップデータ（VSC323U.exe）から取り出して使います。
 - Roland 株式会社とは関係のない、個人の非公式ツールです。無保証です。
+- バーチャル・サウンド・キャンバス 3.** -> 3.23アップデート・プログラム (VSC323U.exe) はRolandのホームページからダウンロードできます。 https://www.roland.com/jp/
 
 <img width="413" height="266" alt="image" src="https://github.com/user-attachments/assets/7ee0b190-f359-41f5-bea4-4fdcf3eec580" />
 
