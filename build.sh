@@ -3,7 +3,7 @@
 # libz-mingw-w64-dev, nsis, and unshield source (https://github.com/twogood/unshield) at $UNSHIELD.
 # No Roland file is needed to build; none is included in the output.
 set -e
-UNSHIELD=${UNSHIELD:-../unshield}
+UNSHIELD=$(cd "${UNSHIELD:-../unshield}" && pwd)   # absolute, because the script changes into build/
 mkdir -p build/unsh && cd build
 printf '#define UNSHIELD_API\n' > unsh/libunshield_export.h
 mkdir -p unsh/lib && cat > unsh/lib/unshield_config.h <<'H'
