@@ -1,0 +1,108 @@
+﻿Legacy Synth Wrapper 1.0.0 のライセンスと、含まれる第三者コンポーネント
+================================================================
+
+このパッケージに Roland 株式会社のファイルは含まれていません。VSC3 のファイルは
+インストール時に、利用者自身の CD-ROM / アップデータから取り出されます（改変なし）。
+VSC3 本体の利用条件は、Roland の使用許諾契約書に従ってください。
+
+
+■ Legacy Synth Wrapper のエミュレーション層 (vscenv.dll, vscrun.exe, vscsynth.exe の起動部)
+  ソース: src/env/*.c, src/env/relay.S, src/host.c, src/mt32map.c, src/appmidi.c
+  Copyright (C) 2026 Legacy Synth Wrapper contributors
+
+  This library is free software; you can redistribute it and/or modify it under the terms
+  of the GNU Lesser General Public License as published by the Free Software Foundation;
+  either version 2.1 of the License, or (at your option) any later version.
+  This library is distributed in the hope that it will be useful, but WITHOUT ANY
+  WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+  PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
+  ライセンス全文: LICENSES\LGPL-2.1.txt
+  LGPL に基づき、対応するソースコード一式（LegacySynthWrapper-src-1.0.0.zip）を、
+  バイナリと同じ場所で入手できるようにして配布してください。
+  vscenv.dll は単体の DLL なので、利用者が改変版に差し替えることができます。
+
+
+■ Wine （上記エミュレーション層の一部はWineのコードを元にしています）
+  https://gitlab.winehq.org/wine/wine  (参照コミット d5fc2b8f6306fa5f82a9c4a1f1c77255e3defd3a)
+
+  src/env/instr.c は Wine の dlls/ntoskrnl.exe/instr.c（i386 部分）を元に改変したものです。
+  改変内容はファイル先頭に記載しています。
+    Copyright 1995 Alexandre Julliard
+    Copyright 2005 Ivan Leo Puoti
+    Copyright 2005 Laurent Pinchart
+    Copyright 2014-2015 Sebastian Lackner
+  その他のエミュレーション層のファイルは独自に書いたものですが、設計（ユーザーモードの
+  ntoskrnl、winmm の MME ドライバ読み込み手順、インポートの結び付け、+relay トレース）は
+  Wine の dlls/ntoskrnl.exe、dlls/winmm/driver.c・lolvldrv.c、dlls/ntdll/loader.c、
+  dlls/shell32/control.c を参考にしています。
+
+  Wine is free software; you can redistribute it and/or modify it under the terms of the
+  GNU Lesser General Public License as published by the Free Software Foundation; either
+  version 2.1 of the License, or (at your option) any later version.
+  Copyright (c) 1993-2026 the Wine project authors (see the file AUTHORS of the Wine
+  distribution for a complete list).
+
+
+■ Legacy Synth Wrapper のその他の部分 (vscmidi / lsynwrap.dll, vsc3setup.exe, testclient（ソースのみ）,
+  vscsynth.exe のクライアント機能, インストーラー スクリプト)
+  Copyright (C) 2026 Legacy Synth Wrapper contributors
+  エミュレーション層と同じ GNU LGPL 2.1 以降で配布します（LICENSES\LGPL-2.1.txt）。
+
+
+■ NSIS (インストーラー本体)  https://nsis.sourceforge.io/
+  インストーラーの実行部分は NSIS 3 で作られています。NSIS 本体は zlib/libpng
+  ライセンスです。圧縮に使っている LZMA モジュールは Common Public License 1.0
+  （CPL 1.0）で、作者（Igor Pavlov、Amir Szekely）による例外条項により、
+  LZMA モジュールとリンクするコードは CPL 1.0 の対象になりません。
+  Legacy Synth Wrapper は LZMA モジュールを改変していません。
+  詳細: https://nsis.sourceforge.io/License
+
+■ mingw-w64 / GCC ランタイム
+  ビルドに mingw-w64 (GCC 13) を使用しています。静的にリンクされる libgcc は
+  GCC Runtime Library Exception 付き GPL v3、mingw-w64 の CRT 部分は
+  ZPL 2.1 / パブリックドメイン等のライセンスです。いずれも、これらを含む
+  プログラムの配布に条件を課しません。https://www.mingw-w64.org/
+
+■ unshield (InstallShield CAB 展開)  https://github.com/twogood/unshield
+Copyright (c) 2003 David Eriksson <twogood@users.sourceforge.net>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+
+■ zlib  https://zlib.net/
+  (C) 1995-2024 Jean-loup Gailly and Mark Adler
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+■ MD5 (unshield 同梱)  RSA Data Security, Inc. MD5 Message-Digest Algorithm

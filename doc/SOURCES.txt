@@ -1,0 +1,155 @@
+﻿Legacy Synth Wrapper 1.0.0 — 互換動作の情報源の記録
+================================================
+
+方針
+  VSC3 のファイル（vsc.sys / vscapi.dll / vsc32cnf.exe / Vsc88.exe / vsc32cnf.cpl など）は
+  改変していません（ファイルもメモリ上のコードも書き換えません）。
+  このツールのコードに、VSC3 のコードやデータは含まれていません。
+  Legacy Synth Wrapper が VSC3 と互換に動くための情報は、次の3種類だけで確かめています。
+
+    [MS]   Microsoft の公開ドキュメント（Win32 API、Windows Driver Kit、PE/COFF 仕様、
+           mmddk.h のドライバメッセージ、Control Panel Item の仕様）
+    [Wine] Wine のソースコード（LGPL 2.1 以降）と、その設計
+    [観察] VSC3 の各プログラムを、そのまま本エミュレーション層の上で動かしたときの
+           外から見える振る舞い。OS との境界（Windows API の呼び出し、名前・引数・戻り値）
+           だけを記録したもの。Wine の WINEDEBUG=+relay と同じ方法です
+           （vscrun.exe /relay、環境変数 VSC3W_RELAY=1）。
+           VSC3 のファイルの中身は見ていません。
+
+  インストーラーが CD から取り出すファイルの名前・グループ名は、InstallShield の
+  キャビネットの目録（unshield で一覧できるもの）によります。
+
+
+動作ごとの情報源
+----------------
+
+1. カーネルドライバ (vsc.sys) をユーザーモードで動かす
+   - ドライバの読み込み、DriverEntry、IRP の作り方と受け渡し、IoCompleteRequest、
+     METHOD_BUFFERED / METHOD_xx_DIRECT、DO_BUFFERED_IO / DO_DIRECT_IO    [MS] WDK
+   - 提供するカーネル関数は、ドライバがインポートしているもの（ローダーが未解決を
+     ログに出す）を WDK の説明どおりに実装                                  [MS] WDK
+   - ユーザープロセスの中でドライバを動かす設計                             [Wine] dlls/ntoskrnl.exe
+   - 特権命令（mov crN など）のエミュレーション                              [Wine] instr.c を改変して使用
+     CR4 の値は、SSE 対応 CPU 上の Windows XP 世代のカーネルが立てるビット  [MS] Intel SDM vol.3 2.5
+   - デバイス名 \\.\VSC は、ドライバが IoCreateSymbolicLink で作った名前をそのまま使う
+                                                                           [観察]
+   - ObReferenceObjectByHandle は要求元プロセスのハンドルとして解決          [MS] WDK
+   - 別プロセスからのデバイス I/O を、ドライバのあるプロセスへ中継する設計   [Wine] wineserver→ntoskrnl
+
+2. MIDI ドライバ (vscapi.dll) を winmm と同じ手順で読み込む
+   - DriverProc: DRV_LOAD, DRV_ENABLE, DRV_OPEN / modMessage: DRVM_INIT,
+     MODM_GETNUMDEVS, MODM_GETDEVCAPS, MODM_OPEN, MODM_DATA, MODM_PREPARE,
+     MODM_LONGDATA, MODM_UNPREPARE, MODM_RESET, MODM_CLOSE                 [MS] mmddk.h / [Wine] winmm
+   - MODM_PREPARE が MMSYSERR_NOTSUPPORTED のときは winmm 側でヘッダを準備    [MS] / [Wine]
+   - GetDriverModuleHandle はドライバのモジュールを返す                      [Wine] winmm/driver.c
+   - WAVE デバイス 0 を WAVE_MAPPER（既定の出力デバイス）として開く。XP の
+     デバイス 0 は「優先するデバイス」だったため                              [MS]
+
+3. VSC の常駐プログラム (vsc32cnf.exe) を当時と同じように動かす
+   - Roland のインストーラーは vsc32cnf.exe と vscvol.exe を
+     HKLM\...\CurrentVersion\Run に登録する（インストーラーを実行して確認）  [観察]
+     Legacy Synth Wrapper も同じく HKLM\...\Run に vscsynth.exe /bg を登録し、
+     サインイン時に vsc32cnf.exe（ヘルパーアイコン）を常駐させる。終了するのは
+     セッション終了時と、セットアップ・アンインストール時の /quit だけ
+   - ヘルパーアイコンは、起動時に VSCAPI.DLL の VscGetShowHelperIcon
+     （レジストリ ShowHelperIcon）を見て Shell_NotifyIconA で登録される。
+     メニューは「VSC パネル / VSC設定ウィンドウ ▶ / ヘルプ」。ヘルプは
+     panel\help\index_jw.htm を ShellExecuteA で開く                       [観察]
+     Legacy Synth Wrapper は独自のトレイアイコン・メニューを持たない
+   - vsc32cnf.exe は起動時に VSCAPI.DLL を読み込み、GetProcAddress で得た
+     "createSubWnd" を呼ぶ。引数は無し（呼ばれた側が取り除く引数は 0 バイト）、
+     戻り値は 1。その結果、隠しウィンドウ "Virtual Sound Canvas Prompter" が
+     作られ、以後 MODM_OPEN が成功する                                       [観察]
+   - Windows 95/98 として見せると "TimerStart" を探し、NT 系では上記を行う
+     ので、Windows XP として見せる（バージョン値は MSDN の公開値）           [観察] / [MS]
+   - vscvol.exe は sndvol32.exe を探して起動するだけなので使わない          [観察]
+   - 通常は vsc32cnf.exe のプロセスがエンジンの持ち主になる。VSC パネルを開いて
+     いる間はパネルのプロセスが持ち主になり、上記の「起動時の手順」を、パネルの
+     プロセスの中でエミュレーション層が同じとおりに行う（2つのプログラムは同じ
+     アドレスを使うため同じプロセスに置けず、また、この手順はドライバと同じ
+     プロセスで行う必要があるため）                                          [観察]
+
+4. VSC の各プログラムの起動
+   - プログラムは Windows に普通に起動させ、エントリポイントが動く前に
+     エミュレーション層を読み込んでインポートを結び付ける。
+     デバッグ API（DEBUG_ONLY_THIS_PROCESS、初回ブレークポイント、ハードウェア
+     ブレークポイント = デバッグレジスタ DR0/DR7、DebugActiveProcessStop）を使用。
+     コードの書き換えはしない。予備として、エントリポイントのページをガード
+     ページにし（保護属性のみ変更）、捕まえたらトレースフラグで1命令だけ進めて止める
+                                                                              [MS]
+   - インポートの結び付け（IAT への書き込み）                                [MS] PE/COFF / [Wine] loader
+   - インストール先フォルダの DLL を、元のシステム（System32 にあった）と同じ名前で
+     見つけられるようにする                                                   [Wine] の DLL 探索の考え方
+   - +relay トレース（呼び出しのログ、文字列引数・戻り値の表示）             [Wine]
+
+5. VSC パネル (Vsc88.exe)
+   - パネルは winmm の MIDI 出力一覧から VSC のデバイスを探して開く。
+     一覧の先頭に、インストールされた MIDI ドライバ自身が返す名前・情報の
+     デバイスを置くと、それを選んで開く                                      [観察]
+   - パネルの設定は HKCU\Software\Roland\VirtualSoundCanvas[Player] に保存される
+     （MFC の標準の保存場所）。Legacy Synth Wrapper は書き換えない                    [観察] / [MS] MFC
+   - SETUP ボタンは "RUNDLL32.EXE SHELL32.DLL,Control_RunDLL vsc32cnf.cpl,@0,<n>"
+     を WinExec する                                                          [観察]
+   - Control_RunDLL の手順: CPL_INIT, CPL_GETCOUNT, CPL_INQUIRE,
+     CPL_STARTWPARMS / CPL_DBLCLK, CPL_STOP, CPL_EXIT                         [MS] / [Wine] shell32/control.c
+     （CPL_DBLCLK は引数が無いとき、または CPL_STARTWPARMS が 0 を返したときだけ。
+      Wine の Control_DoLaunch と同じ）
+   - ヘルパーアイコンのメニュー「VSC パネル」は、パネルのフルパスを引用符なしで
+     WinExec する                                                             [観察]
+     引用符なしのコマンド行は、CreateProcess の文書どおり、空白で区切った先頭から
+     順に「存在するファイル」になる最短の部分をプログラム名とみなす             [MS] CreateProcess
+     起動の API は WinExec / CreateProcessA・W / ShellExecuteA・W / ShellExecuteExA・W
+     をすべてエミュ層の中の起動として扱う（パネルがエミュ層の外で起動しないため）
+     設定画面はドライバを使うため、エンジンを持つプロセスの中で動かす
+   - 高DPI画面でのドラッグ枠の補正: ドラッグ中の API 呼び出し（GetWindowDC(NULL),
+     SelectClipRgn, GetClipBox, PatBlt）を観察。MFC の公開ソースの
+     CDC::DrawDragRect と同じ手順                                            [観察] / [MS]
+
+6. VSC の設定値（レジストリ）
+   - vscapi.dll が読む値: HKLM\Software\Roland\VSC Driver の WaveFileName0〜2、
+     HKCU\Software\Roland\VSC Driver の SamplingRate ほか                    [観察]
+   - ExecutePath / ExecuteTitle / HelpIndex / Version は Roland のインストーラーが
+     書き込む値（インストーラーを実行して確認）                              [観察]
+   - SamplingRate の既定を 44100 にする（設定画面でも選べる値）             [観察]
+
+7. MT-32 マップポート（src/mt32map.c）
+   既定（オプションすべてオフ）= SC-55 の MT-32 モード相当:
+   - GS の CM-64/32L 互換マップ（バンク 127）、ch10 の CM-64/32L ドラムセット
+     （プログラム 128）、ベンドレンジ 12                                      公開資料（Roland GS フォーマット、
+                                                                           SC-55/SCB-55 取扱説明書、MT-32 取扱説明書）
+   - MT-32 専用の SysEx（モデル ID 16h）は使わない（GS 音源は受け付けない）  同上
+   - それ以外のメッセージはそのまま VSC に渡す。All Sound Off（CC#120）も
+     変換しない（SC-55 は GS 音源として CC#120 を受信し、即座に消音する）     公開資料（SCB-55 取扱説明書）
+
+   MT-32 に近づけるオプション（Legacy Synth Wrapper の設定。既定はすべてオフ）:
+   - CC#120 を無視: MT-32 は All Sound Off を受け付けない                     [Munt]（Synth.cpp に CC#120 の処理がない）
+   - MT-32 のチャンネル配置: 電源投入時の割り当て（パート1〜8 = ch2〜9、
+     リズム = ch10）。割り当てのないチャンネルは無視                          MT-32 取扱説明書
+     リズムを ch10 以外に割り当てられたときは、GS の「Use for Rhythm Part」
+     （40 1x 15）でそのパートをドラムにする                                  GS 公開資料
+   - MT-32 SysEx の変換（DT1、モデル ID 16h、アドレスとパラメーターの範囲は
+     MT-32 取扱説明書の MIDI インプリメンテーション）:                     MT-32 取扱説明書 / GS 公開資料
+       System（10 00 xx）: リバーブ種類 → GS リバーブ マクロ、時間・量 → GS
+         リバーブ時間・レベル、パートとリズムのチャンネル割り当て、マスター
+         音量 → GS マスターボリューム。マスターチューンとパーシャル予約は変換しない
+       Patch Temporary（03 00 xx）: 音色グループ・番号 → バンク 127 の
+         プログラム、キーシフト → GS キーシフト（40 1x 16）、ファインチューン
+         → RPN 1、ベンドレンジ → RPN 0、リバーブ スイッチ → CC#91、
+         出力レベル → CC#7、パン → CC#10
+       Rhythm Setup（03 01 10〜）: キーごとの出力レベル・パン・リバーブ
+         スイッチ → GS のドラム インストゥルメント NRPN（1Ah / 1Ch / 1Dh）
+       Patch Memory（05 00 00〜）: 書き換えられたパッチは、プログラム
+         チェンジ時にその音色と設定で鳴らす
+       All Parameters Reset（7F 00 00）: GS リセットと MT-32 マップの再設定
+       Timbre（04 00 00 / 08 00 00、LA 音源の音色データ）と Display（20 00 00）
+       は GS に相当するものがないため使わない
+   - パンの向き: MT-32 のパンは GM と左右が逆（CC#10 を 127 − 値 にする）。
+     リズムパートの CC#10 は MT-32 では効かないので使わない。
+     SysEx のパン（0〜14）も同じ向き（0 = 右）として変換する              [Munt]（Part.cpp のコメント
+                                                                           "Panning is inverted compared to GM"）
+   Munt（LGPL-2.1+）は動作の確認に参照しただけで、コードは使っていない。
+   MT-32 の ROM は使わない。
+
+8. MIDI ドライバ (lsynwrap.dll)、インストーラー
+   - 独自実装。Windows の MME ドライバの作り方                              [MS] mmddk.h
+   - InstallShield キャビネットの展開                                        unshield (MIT)
