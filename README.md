@@ -6,6 +6,18 @@
 
 <img width="796" height="533" alt="image" src="https://github.com/user-attachments/assets/cbcdba9e-47c6-4474-8d72-0a83bd81c3a4" />
 
+## VSC3 とは？
+
+Roland Virtual Sound Canvas 3（VSC3）は、Roland（EDIROL）が1990年代後半から2000年代にかけて出していた、Windows 用のソフトウェア音源です。
+DTM の定番だった音源モジュール「Sound Canvas」シリーズの音を、ハードウェアなしでパソコンだけで鳴らせます。
+
+- GS / GM 対応。当時の MIDI ファイルや、ゲームの BGM を Sound Canvas の音で再生できます
+- SC-88Pro 相当の音色のほか、SC-55 系の音色セットにも切り替えられます
+- MIDI ファイルを再生できるパネル（プレイヤー）付き。各パートの音色や音量の動きも表示されます
+- ほかのアプリからは、Windows の MIDI 出力先として使えます
+
+ただし、音源の本体が Windows XP 時代のドライバで作られているため、64bit の Windows 10 / 11 では動きません。
+Legacy Synth Wrapper は、この VSC3 を改造せずに、そのまま Windows 10 / 11 で動かすためのツールです。
 
 ## 要点
 
