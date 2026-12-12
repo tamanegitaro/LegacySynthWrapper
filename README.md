@@ -87,7 +87,7 @@ Linux（Ubuntu 24.04）でクロスコンパイルします。
 ```sh
 sudo apt install gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 libz-mingw-w64-dev nsis
 git clone https://github.com/twogood/unshield ../unshield
-./build.sh            # UNSHIELD=<path> で unshield の場所を指定できます
+sh build.sh           # UNSHIELD=<path> で unshield の場所を指定できます
 ```
 
 `build/LegacySynthWrapper-Setup-<version>.exe` ができます。ビルドに Roland のファイルは必要ありません。
