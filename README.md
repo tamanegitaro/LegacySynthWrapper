@@ -47,7 +47,6 @@ VSC3は、RolandやEDIROLのいろいろな機材やソフトに同梱されて�
 | ハードウェア | EDIROL UA-3D | 3.2 | |
 | ハードウェア | EDIROL UA-3FX | | |
 | ハードウェア | EDIROL UA-4FX | 3.0? | 初期版のみ |
-| ハードウェア | Roland U-8 | | U-8専用のモード付き |
 | ソフトウェア | Singer Song Writer Lite 3.0 for Windows | 3.0 | |
 | ソフトウェア | Singer Song Writer Lite 4.0〜6.0 | 3.2 | |
 
