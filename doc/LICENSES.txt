@@ -1,4 +1,4 @@
-﻿Legacy Synth Wrapper 1.0.0 のライセンスと、含まれる第三者コンポーネント
+﻿Legacy Synth Wrapper 1.1.7 のライセンスと、含まれる第三者コンポーネント
 ================================================================
 
 このパッケージに Roland 株式会社のファイルは含まれていません。VSC3 のファイルは
@@ -17,7 +17,7 @@ VSC3 本体の利用条件は、Roland の使用許諾契約書に従ってく�
   WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
   PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
   ライセンス全文: LICENSES\LGPL-2.1.txt
-  LGPL に基づき、対応するソースコード一式（LegacySynthWrapper-src-1.0.0.zip）を、
+  LGPL に基づき、対応するソースコード一式（LegacySynthWrapper-src-1.1.7.zip）を、
   バイナリと同じ場所で入手できるようにして配布してください。
   vscenv.dll は単体の DLL なので、利用者が改変版に差し替えることができます。
 

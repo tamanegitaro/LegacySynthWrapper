@@ -207,7 +207,15 @@ LONG kern_close(void *hostCtx1, void *hostCtx2, void *fo) {
 	return dispatch(irp, 0, 0);
 }
 
+extern int w32_readable(const void *p, unsigned long n);
+#define readable w32_readable
 LONG kern_ioctl(void *hostCtx, void *fo, ULONG code, void *in, ULONG inLen, void *out, ULONG outLen) {
+	/* the I/O manager captures the caller's input buffer and fails the request with STATUS_ACCESS_VIOLATION when it
+	   cannot be read (the driver never sees it); the caller's DeviceIoControl returns FALSE */
+	if (in && inLen && (code & 3) != METHOD_NEITHER && !readable(in, inLen)) {
+		static volatile long n; if (__sync_add_and_fetch(&n, 1) <= 20) w32_log("[kern] ioctl %08lx: input buffer %p (%lu bytes) cannot be read - request failed\n", code, in, inLen);
+		return 0xC0000005L;
+	}
 	PIRP irp = mkirp(hostCtx, fo, IRP_MJ_DEVICE_CONTROL);
 	IRPCTX *c = CTX(irp);
 	PIO_STACK_LOCATION sl = IoGetCurrentIrpStackLocation(irp);
@@ -238,6 +246,7 @@ LONG kern_ioctl(void *hostCtx, void *fo, ULONG code, void *in, ULONG inLen, void
 }
 
 LONG kern_write(void *hostCtx, void *fo, void *buf, ULONG len) {
+	if (buf && len && (theDev->Flags & DO_BUFFERED_IO) && !readable(buf, len)) { w32_log("[kern] write: buffer %p (%lu bytes) cannot be read - request failed\n", buf, len); return 0xC0000005L; }
 	PIRP irp = mkirp(hostCtx, fo, IRP_MJ_WRITE);
 	IRPCTX *c = CTX(irp);
 	PIO_STACK_LOCATION sl = IoGetCurrentIrpStackLocation(irp);

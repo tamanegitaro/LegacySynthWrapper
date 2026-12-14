@@ -27,11 +27,14 @@
 #include "ipc.h"
 #include "env/env.h"
 
-#define vsc_short env_mme_short
-#define vsc_long env_mme_long
+// output: the host's instance (ports used by applications) or the VSC panel's own instance (VSC panel in
+// MT-32 mode)
+static DWORD_PTR g_sink;   // 0 = the host's instance
+static void vsc_short(DWORD m) { if (g_sink) env_mme_send(g_sink, m); else env_mme_short(m); }
+static void vsc_long(BYTE *d, DWORD n) { if (g_sink) env_mme_sysex(g_sink, d, n); else env_mme_long(d, n); }
 
 // ---------------- options ----------------
-typedef struct { DWORD ignoreASO, channels, sysex, pan; } MT_OPT;
+typedef struct { DWORD ignoreASO, channels, sysex, pan, panel; } MT_OPT;
 static MT_OPT g_opt;
 static DWORD reg_dw(const WCHAR *n) { DWORD v = 0, sz = sizeof v; RegGetValueW(HKEY_CURRENT_USER, VSCW_REGKEY, n, RRF_RT_REG_DWORD, 0, &v, &sz); return v ? 1 : 0; }
 void mt32map_load_options(void) {
@@ -39,8 +42,15 @@ void mt32map_load_options(void) {
 	g_opt.channels = reg_dw(L"Mt32Channels");
 	g_opt.sysex = reg_dw(L"Mt32SysEx");
 	g_opt.pan = reg_dw(L"Mt32Pan");
-	env_log("[mt32] options: ignore CC#120 %lu, MT-32 channels %lu, MT-32 SysEx %lu, MT-32 pan %lu\n", g_opt.ignoreASO, g_opt.channels, g_opt.sysex, g_opt.pan);
+	g_opt.panel = reg_dw(L"PanelMt32");
+	env_log("[mt32] options: ignore CC#120 %lu, MT-32 channels %lu, MT-32 SysEx %lu, MT-32 pan %lu, VSC panel in MT-32 mode %lu\n", g_opt.ignoreASO, g_opt.channels, g_opt.sysex, g_opt.pan, g_opt.panel);
 }
+int mt32map_panel(void) { return g_opt.panel != 0; }
+
+// the MT-32 map state is used by the MIDI thread of the host and, in the panel's process, by the panel
+static SRWLOCK g_lock = SRWLOCK_INIT;
+#define LOCK() AcquireSRWLockExclusive(&g_lock)
+#define UNLOCK() ReleaseSRWLockExclusive(&g_lock)
 
 // ---------------- GS helpers ----------------
 static void gs_dt1(BYTE a1, BYTE a2, BYTE a3, const BYTE *v, int n) {
@@ -91,9 +101,11 @@ static void setup(void) {
 	}
 	g_active = 1;
 }
-void mt32map_reset(void) { state_reset(); g_active = 0; }
-void mt32map_gs_reset_seen(void) { g_active = 0; }
-void mt32map_open(void) {
+void mt32map_gs_reset_seen(void) { LOCK(); g_active = 0; UNLOCK(); }
+static void open_locked(void);
+void mt32map_open_on(DWORD_PTR port) { LOCK(); g_sink = port; open_locked(); UNLOCK(); }
+void mt32map_open(void) { mt32map_open_on(0); }
+static void open_locked(void) {
 	BYTE gs[] = {0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7};
 	vsc_long(gs, sizeof gs);
 	Sleep(60);
@@ -150,7 +162,7 @@ static void sysex_dt1(DWORD addr, const BYTE *v, int n) {
 			int o = L - 0x40000; g_sys[o] = x;
 			if (o >= 1 && o <= 3) dRev = 1; else if (o >= 0x0D && o <= 0x15) dCh = 1; else if (o == 0x16) dVol = 1;
 		} else if (L >= 0x1FC000) {                             // 7F 00 00: All Parameters Reset
-			mt32map_open();
+			open_locked();
 			return;
 		}
 		// 04 00 00 Timbre Temporary, 08 00 00 Timbre Memory (LA synthesis), 20 00 00 Display: no GS equivalent
@@ -174,7 +186,10 @@ static void mt_sysex(const BYTE *d, DWORD n) {
 }
 
 // ---------------- messages from applications ----------------
-void mt32map_short(DWORD m) {
+static void short_locked(DWORD m);
+void mt32map_short_on(DWORD_PTR port, DWORD m) { LOCK(); g_sink = port; short_locked(m); UNLOCK(); }
+void mt32map_short(DWORD m) { mt32map_short_on(0, m); }
+static void short_locked(DWORD m) {
 	BYTE st = (BYTE)m, ch = st & 15, hi = st & 0xF0;
 	if (st >= 0xF0) { vsc_short(m); return; }
 	if (!g_active) setup();
@@ -203,11 +218,20 @@ void mt32map_short(DWORD m) {
 	}
 	vsc_short(m);
 }
-void mt32map_long(BYTE *d, DWORD n) {
+void mt32map_long_on(DWORD_PTR port, BYTE *d, DWORD n);
+void mt32map_long(BYTE *d, DWORD n) { mt32map_long_on(0, d, n); }
+void mt32map_long_on(DWORD_PTR port, BYTE *d, DWORD n) {
+	LOCK();
+	g_sink = port;
 	if (n >= 4 && d[0] == 0xF0 && d[1] == 0x41 && d[3] == 0x16) {   // MT-32 native SysEx
 		if (g_opt.sysex) { if (!g_active) setup(); mt_sysex(d, n); }
+		UNLOCK();
 		return;                                                    // not understood by GS (SC-55): dropped
 	}
 	if (!g_active) setup();
 	vsc_long(d, n);
+	// a GS reset or GM System On (for example at the start of a MIDI file) resets the map: set it up again
+	if ((n >= 9 && d[0] == 0xF0 && d[1] == 0x41 && d[3] == 0x42 && d[5] == 0x40 && d[6] == 0x00 && d[7] == 0x7F) ||
+	    (n >= 6 && d[0] == 0xF0 && d[1] == 0x7E && d[3] == 0x09)) { Sleep(60); setup(); }
+	UNLOCK();
 }

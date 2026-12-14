@@ -25,13 +25,6 @@ static struct { BYTE *module; DPROC proc; MSGPROC mod; DWORD_PTR id; } g_drv;
 static HMODULE WINAPI mm_GetDriverModuleHandle(HDRVR h) { return h == MY_HDRVR ? (HMODULE)g_drv.module : GetDriverModuleHandle(h); }
 static LRESULT WINAPI mm_SendDriverMessage(HDRVR h, UINT msg, LPARAM a, LPARAM b) { return h == MY_HDRVR ? g_drv.proc(g_drv.id, h, msg, a, b) : SendDriverMessage(h, msg, a, b); }
 static LRESULT WINAPI mm_DefDriverProc(DWORD_PTR id, HDRVR h, UINT msg, LPARAM a, LPARAM b) { return DefDriverProc(id, h, msg, a, b); }
-/* Windows XP's wave device 0 was the user's preferred playback device; on Windows 10/11 that is WAVE_MAPPER */
-static MMRESULT WINAPI mm_waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX fmt, DWORD_PTR cb, DWORD_PTR inst, DWORD fl) {
-	if (id == 0 && !(fl & WAVE_FORMAT_QUERY)) id = WAVE_MAPPER;
-	if (fmt) env_log("[mme] waveOutOpen %lu Hz %u ch %u bit\n", (unsigned long)fmt->nSamplesPerSec, fmt->nChannels, fmt->wBitsPerSample);
-	return waveOutOpen(ph, id, fmt, cb, inst, fl);
-}
-
 void env_pump(DWORD ms) {
 	DWORD t0 = GetTickCount(); MSG m;
 	do { while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
@@ -44,7 +37,8 @@ void env_mme_hooks(void) {
 	env_override("winmm", "DrvGetModuleHandle", mm_GetDriverModuleHandle);
 	env_override("winmm", "SendDriverMessage", mm_SendDriverMessage);
 	env_override("winmm", "DefDriverProc", mm_DefDriverProc);
-	env_override("winmm", "waveOutOpen", mm_waveOutOpen);
+	env_wave_hooks();   /* waveout.c */
+	env_dsound_hooks(); /* dsound.c */
 }
 int env_mme_load(const char *dll) {
 	env_mme_hooks();
@@ -94,6 +88,10 @@ int env_mme_open(void) { if (!g_port) g_port = env_mme_open_port(); return g_por
 void env_mme_short(DWORD m) { env_mme_send(g_port, m); }
 void env_mme_long(BYTE *d, DWORD n) { env_mme_sysex(g_port, d, n); }
 void env_mme_reset(void) { if (g_port) g_drv.mod(0, MODM_RESET, U(g_port), 0, 0); }
+/* VSC's offline renderer (the panel's audio conversion) works only while no instance is open, as when no
+   application holds the port: the host's instance is open only while applications use it (observed) */
+int env_mme_is_open(void) { return g_port != 0; }
+void env_mme_close_main(void) { env_mme_close_port(g_port); g_port = 0; }
 void env_mme_close(void) {
 	env_mme_close_port(g_port); g_port = 0;
 	if (g_drv.proc) { g_drv.proc(g_drv.id, MY_HDRVR, DRV_CLOSE, 0, 0); g_drv.proc(g_drv.id, MY_HDRVR, DRV_DISABLE, 0, 0); g_drv.proc(g_drv.id, MY_HDRVR, DRV_FREE, 0, 0); }

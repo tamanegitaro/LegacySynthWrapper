@@ -1,4 +1,4 @@
-﻿Legacy Synth Wrapper 1.0.0 — 互換動作の情報源の記録
+﻿Legacy Synth Wrapper 1.1.7 — 互換動作の情報源の記録
 ================================================
 
 方針
@@ -44,6 +44,26 @@
    - GetDriverModuleHandle はドライバのモジュールを返す                      [Wine] winmm/driver.c
    - WAVE デバイス 0 を WAVE_MAPPER（既定の出力デバイス）として開く。XP の
      デバイス 0 は「優先するデバイス」だったため                              [MS]
+   - 再生デバイスへの追従（src/env/waveout.c）: VSC には代わりのハンドルを渡し、
+     書き込まれたバッファを実際のデバイスにコピーして鳴らす。デバイスがバッファを
+     約0.5秒返さない・書き込みを拒否する・既定の再生デバイスが変わったときは、
+     既定のデバイスを開き直す。デバイスが無い間は実時間のペースでバッファを返す
+     （VSC はバッファが約1.5秒返らないとデバイスを閉じて待機する。外からの観察）
+                                                                           [MS] waveOut*, mmdeviceapi.h
+                                                                           （IMMNotificationClient）/ 独自
+     開き直す先は、Windows の既定の再生エンドポイントに対応する waveOut デバイス
+     （DRV_QUERYFUNCTIONINSTANCEID でエンドポイント ID を照合）。VSC の設定で
+     出力デバイスを選んでいれば（DeviceNameMME）、そのデバイスがある間はそちら    [MS] "Device Roles for Legacy
+                                                                           Windows Multimedia Applications"
+   - DirectSound 出力（VSC の設定「DirectSound を使う」、src/env/dsound.c）にも同じ
+     追従を行う。VSC が作る DirectSound オブジェクトとバッファの代わりを渡し、協調
+     レベル、バッファの記述・形式・音量・パン・周波数・再生状態・通知位置と、
+     バッファの内容の写しを保つ（Lock は写しを渡し、Unlock で書かれた部分を実際の
+     バッファへコピー）。デバイスが止まる・失敗する・切り替わるときは、同じ再生
+     位置から作り直す。デバイスが無い間は再生位置を実時間で進め、通知イベントも
+     立てる。VSC は DirectSound を CoCreateInstance で作り、設定でデバイスを
+     選んでいなくても（DeviceNameDS が空）一覧の特定のデバイスを指定する（外からの
+     観察）ため、選んでいないときは既定のデバイスで鳴らす                       [MS] dsound.h / DirectSound 文書
 
 3. VSC の常駐プログラム (vsc32cnf.exe) を当時と同じように動かす
    - Roland のインストーラーは vsc32cnf.exe と vscvol.exe を
@@ -101,6 +121,18 @@
      起動の API は WinExec / CreateProcessA・W / ShellExecuteA・W / ShellExecuteExA・W
      をすべてエミュ層の中の起動として扱う（パネルがエミュ層の外で起動しないため）
      設定画面はドライバを使うため、エンジンを持つプロセスの中で動かす
+   - AUDIO CONV（WAV への変換）は、VSCAPI.DLL の VscRender 系の関数を使う。
+     MIDI ドライバのインスタンスが1つでも開いていると、VscRenderQuery が変換
+     できない状態を返し続け、「オーディオ変換ができません」となる。開いている
+     インスタンスが無ければ変換できる                                       [観察]
+     そのため、常駐部分のインスタンスはアプリがポートを開いている間だけ開く
+     （XP でアプリごとにインスタンスを開いていたのと同じ）。パネルの「MT-32
+     モード」は、パネル自身のインスタンスに出力する
+   - パネルへの切り替え（ヘルパーアイコンの「VSC パネル」）: 常駐部分を終了して
+     からパネルを起動する。その間にアプリが MIDI を送ると、MIDI ドライバが常駐
+     部分を起動し直してしまい、パネルが起動できなかった                       [観察]
+     切り替えの間は名前付きミューテックス（Local\VSC3W_Switch_v1）を持ち、
+     MIDI ドライバはその間は起動せずにパネル側の準備を待つ                    独自
    - 高DPI画面でのドラッグ枠の補正: ドラッグ中の API 呼び出し（GetWindowDC(NULL),
      SelectClipRgn, GetClipBox, PatBlt）を観察。MFC の公開ソースの
      CDC::DrawDragRect と同じ手順                                            [観察] / [MS]
@@ -149,7 +181,51 @@
                                                                            "Panning is inverted compared to GM"）
    Munt（LGPL-2.1+）は動作の確認に参照しただけで、コードは使っていない。
    MT-32 の ROM は使わない。
+   - GS リセット / GM System On を受けたときは、MT-32 マップをもう一度設定する
+     （GS リセットで音色マップが戻るため）                                  GS 公開資料
+   - VSC パネル内蔵の MIDI プレイヤーを MT-32 モードで鳴らす（設定、既定オフ）: パネルの MIDI 出力
+     （デバイス 0、パネルのプロセス内の MME インスタンス）を、MT-32 用のポートと
+     同じ変換に通す。切り替えたときは MT-32 マップの設定、または GS リセットを送る
+                                                                           独自（パネルの出力先は 5. の観察どおり）
 
 8. MIDI ドライバ (lsynwrap.dll)、インストーラー
    - 独自実装。Windows の MME ドライバの作り方                              [MS] mmddk.h
+   - ショートメッセージは、メッセージが使う 1〜3 バイトだけを VSC に渡す
+     （使わないバイトは 0、データバイトは 7 ビット）。midiOutShortMsg の文書
+     どおり、使わないバイトは無視されるもの                                  [MS] midiOutShortMsg
+     設定「MIDI メッセージの不要なデータを取り除く」（CleanShortMsg、既定オン）を
+     オフにすると、受け取ったまま渡す（再生中のアプリにも約1秒で反映）       独自
+     ランニングステータス（ステータスバイトの省略）は、直前のチャンネル
+     メッセージのステータスを補って渡す                                      [MS] midiOutShortMsg / MIDI 1.0
+     使わないバイトに値が入ったメッセージ（例: c50000c0）を送るプレイヤーが
+     あり、そのまま VSC に渡すと、VSC の MIDI ドライバが次にカーネルドライバへ
+     渡すデータの位置が vscapi.dll の外を指し、常駐部分が終了した           [観察]
+     （Falcosoft MIDI Player 6.6 で確認。エミュレーション層の DeviceIoControl
+      の記録と、例外の記録で確認した）
+
+   - 常駐部分とパネルの切り替えで VSC のエンジンが新しくなるため（5. のとおり、
+     エンジンはそのときのプロセスの中にある）、MIDI ドライバはポートごとに、
+     アプリが送った設定（コントロールチェンジ、バンクとプログラム、ピッチ
+     ベンド、チャンネルプレッシャー、RPN/NRPN、SysEx）を最後のリセット
+     （GS リセット、GM System On、MT-32 リセット）以降の分だけ覚え、新しい
+     エンジンに元の順序で送り直す。同じパラメーターは最後の値だけを送る。
+     ノートは送らない。XG System On は VSC（GS 音源）のリセットとしては扱わず、
+     ほかの SysEx と同じく送り直す。新しいエンジンには 150 ms 待ってから送り、
+     リセット系のメッセージ（XG System On を含む）の後は 100 ms 待つ（音源は
+     リセットの処理中に届いたメッセージを落とすことがあり、プレイヤーもリセット
+     の後に間を空ける。XG の曲で、間を空けずに送り直すと Windows 上で音色が
+     初期値に戻る現象があった）                                              独自
+
+9. I/O マネージャー（src/env/iomgr.c, ntoskrnl.c）
+   - DeviceIoControl の入力バッファ（METHOD_BUFFERED / DIRECT）と、バッファード
+     I/O の WriteFile のバッファは、I/O マネージャーがドライバに渡す前に取り込む。
+     読めないバッファのときは、ドライバに渡さずに STATUS_ACCESS_VIOLATION で
+     失敗させる（呼び出し元の DeviceIoControl が FALSE を返す）              [MS] Buffer Descriptions for I/O Control Codes
+   - MIDI ドライバの登録: Windows が読み込むのは Drivers32 の midi、midi1〜midi9
+     だけで、midi / midi1 は Windows 用（wdmaud.drv / wdmaud2.drv）。そのため
+     midi2〜midi9 の空きを使う。空きがないときは、ドライバのファイルが存在
+     しない枠をユーザーに示し、選ばれた枠だけを使う（元の値はアンインストール
+     時に戻す）                                                              [MS] Windows MIDI Services の
+                                                                           記事（10-MIDI driver limit、
+                                                                           Required registry entries）
    - InstallShield キャビネットの展開                                        unshield (MIT)

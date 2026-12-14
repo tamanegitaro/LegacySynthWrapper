@@ -6,7 +6,7 @@ RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
 !define PRODUCT "Legacy Synth Wrapper"
-!define VERSION "1.0.0"
+!define VERSION "1.1.7"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LegacySynthWrapper"
 !define BUILD "..\build"
 
@@ -28,6 +28,7 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Unofficial tool, not affiliated with Roland Corporation. No Roland files are included."
 
 Var CdPath
+Var FinishMsg
 Var UpdPath
 Var hCd
 Var hUpd
@@ -49,7 +50,7 @@ Page custom SourcePage SourcePageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "インストールが完了しました"
-!define MUI_FINISHPAGE_TEXT "アプリの MIDI 出力に「Legacy Synth Wrapper」または「Legacy Synth Wrapper MT-32」を選ぶと VSC3 で鳴ります。$\r$\n$\r$\nサインイン時に VSC のヘルパーアイコンが常駐します。"
+!define MUI_FINISHPAGE_TEXT "$FinishMsg"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION RunUnelevated
 !define MUI_FINISHPAGE_RUN_TEXT "VSC を開始する（ヘルパーアイコンを常駐）"
@@ -262,8 +263,10 @@ Section "Legacy Synth Wrapper 本体（必須）" SecMain
 	DetailPrint "MIDI ドライバを登録しています..."
 	nsExec::ExecToLog '"$INSTDIR\vsc3setup.exe" register "$INSTDIR"'
 	Pop $0
+	; vsc3setup.exe has already explained a failure (which slots are in use)
+	StrCpy $FinishMsg "アプリの MIDI 出力に「Legacy Synth Wrapper」または「Legacy Synth Wrapper MT-32」を選ぶと VSC3 で鳴ります。$\r$\n$\r$\nサインイン時に VSC のヘルパーアイコンが常駐します。"
 	${If} $0 != 0
-		MessageBox MB_ICONEXCLAMATION "MIDI ドライバの登録に失敗しました。もう一度セットアップを実行してください。"
+		StrCpy $FinishMsg "インストールは完了しましたが、MIDI ポートは登録していません（Windows の MIDI ドライバ枠 midi2〜midi9 に空きがないため）。$\r$\n$\r$\nVSC パネルのプレイヤーとしては使えます。アプリから使うには、使っていない MIDI ドライバをアンインストールしてから、セットアップをもう一度実行してください。"
 	${EndIf}
 
 	; at sign-in, as Roland's setup registered VSC's helper icon (vsc32cnf.exe) under Run

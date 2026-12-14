@@ -298,38 +298,140 @@ static LONG set_sz(HKEY root, REGSAM view, const WCHAR *key, const WCHAR *name, 
 	RegCloseKey(k); return r;
 }
 static const WCHAR *D32 = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Drivers32";
+// Windows loads MIDI drivers only from the Drivers32 values midi, midi1 ... midi9 (a value named midi10 or higher is
+// never read), and midi / midi1 belong to Windows (wdmaud.drv / wdmaud2.drv). So midi2 ... midi9 are the slots.
+// A slot whose driver file no longer exists (left behind by an uninstalled product) cannot be loaded by Windows;
+// such a slot is reused.
+static int is_wow64(void);
+static int driver_file_exists(REGSAM view, const WCHAR *v) {
+	WCHAR e[MAX_PATH], p[MAX_PATH], win[MAX_PATH];
+	ExpandEnvironmentStringsW(v, e, MAX_PATH);
+	if (wcschr(e, L'\\') || wcschr(e, L':')) return GetFileAttributesW(e) != INVALID_FILE_ATTRIBUTES;
+	GetWindowsDirectoryW(win, MAX_PATH);
+	// the system folder of the view: 64-bit drivers in System32 (Sysnative from this 32-bit program), 32-bit ones in SysWOW64
+	const WCHAR *sys = (view & KEY_WOW64_64KEY) ? (is_wow64() ? L"Sysnative" : L"System32") : (is_wow64() ? L"SysWOW64" : L"System32");
+	_snwprintf(p, MAX_PATH, L"%ls\\%ls\\%ls", win, sys, e); if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) return 1;
+	_snwprintf(p, MAX_PATH, L"%ls\\%ls", win, e); if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) return 1;
+	return 0;
+}
+static WCHAR g_slotReport[4096];   // what occupies midi ... midi9, for the error message
+// ---------- slot choice (no empty slot): the user picks one whose driver file is gone, or none ----------
+typedef struct { const WCHAR *tag, *table; WCHAR (*items)[MAX_PATH + 16]; int n, choice, done; HWND list, ok; } PICK;
+static LRESULT CALLBACK pick_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+	PICK *pk = (PICK *)GetWindowLongPtrW(h, GWLP_USERDATA);
+	switch (m) {
+	case WM_COMMAND:
+		if (LOWORD(w) == 10 && HIWORD(w) == LBN_SELCHANGE) EnableWindow(pk->ok, SendMessageW(pk->list, LB_GETCURSEL, 0, 0) >= 0);
+		if (LOWORD(w) == IDOK) { pk->choice = (int)SendMessageW(pk->list, LB_GETCURSEL, 0, 0); if (pk->choice >= 0) pk->done = 1; }
+		if (LOWORD(w) == IDCANCEL) { pk->choice = -1; pk->done = 1; }
+		return 0;
+	case WM_CLOSE: pk->choice = -1; pk->done = 1; return 0;
+	}
+	return DefWindowProcW(h, m, w, l);
+}
+static int pick_slot(PICK *pk) {
+	HINSTANCE hi = GetModuleHandleW(0);
+	WNDCLASSW wc = {0}; wc.lpfnWndProc = pick_proc; wc.hInstance = hi; wc.hCursor = LoadCursor(0, IDC_ARROW);
+	wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.lpszClassName = L"LSWSlotPick"; RegisterClassW(&wc);
+	NONCLIENTMETRICSW nm = { sizeof nm }; SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof nm, &nm, 0);
+	HFONT f = CreateFontIndirectW(&nm.lfMessageFont);
+	HDC dc = GetDC(0); int dpi = GetDeviceCaps(dc, LOGPIXELSY); ReleaseDC(0, dc);
+#define S(x) MulDiv(x, dpi, 96)
+	int W = S(560), H = S(560);
+	WCHAR title[128]; _snwprintf(title, 128, L"Legacy Synth Wrapper セットアップ - MIDI ドライバ枠の選択（%ls）", pk->tag);
+	HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, wc.lpszClassName, title, WS_CAPTION | WS_SYSMENU,
+		(GetSystemMetrics(SM_CXSCREEN) - W) / 2, (GetSystemMetrics(SM_CYSCREEN) - H) / 2, W, H, 0, 0, hi, 0);
+	SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)pk);
+	RECT rc; GetClientRect(h, &rc); int cw = rc.right, ch = rc.bottom, m = S(14);
+	HWND t = CreateWindowW(L"STATIC", pk->table, WS_CHILD | WS_VISIBLE, m, m, cw - 2 * m, ch - S(200), h, 0, hi, 0);
+	HWND lb = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", 0, WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | WS_TABSTOP, m, ch - S(180), cw - 2 * m, S(110), h, (HMENU)10, hi, 0);
+	HWND ok = CreateWindowW(L"BUTTON", L"選んだ枠を使う", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_DEFPUSHBUTTON, cw - m - S(300), ch - S(54), S(150), S(32), h, (HMENU)IDOK, hi, 0);
+	HWND no = CreateWindowW(L"BUTTON", L"登録しない", WS_CHILD | WS_VISIBLE | WS_TABSTOP, cw - m - S(140), ch - S(54), S(140), S(32), h, (HMENU)IDCANCEL, hi, 0);
+	HWND ctl[] = { t, lb, ok, no }; for (int i = 0; i < 4; i++) SendMessageW(ctl[i], WM_SETFONT, (WPARAM)f, TRUE);
+	for (int i = 0; i < pk->n; i++) SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)pk->items[i]);
+	pk->list = lb; pk->ok = ok; pk->done = 0; pk->choice = -1;
+	ShowWindow(h, SW_SHOWNORMAL); ShowWindow(h, SW_SHOW); SetForegroundWindow(h);   // twice: the installer starts this program hidden
+	MSG msg;
+	while (!pk->done && GetMessageW(&msg, 0, 0, 0) > 0) { if (!IsDialogMessageW(h, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); } }
+	DestroyWindow(h); DeleteObject(f);
+#undef S
+	return pk->choice;
+}
+
+static int g_failNoChoice;   // a view could not be registered and there was nothing the user could choose
 static int register_driver(REGSAM view, const WCHAR *tag) {
 	HKEY k; if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, D32, 0, KEY_READ | KEY_SET_VALUE | view, &k)) { say(L"Drivers32 (%ls) を開けません", tag); return 0; }
-	WCHAR chosen[16] = {0}, val[MAX_PATH]; DWORD sz;
+	WCHAR chosen[16] = {0}, val[MAX_PATH], prev[MAX_PATH] = {0}; DWORD sz;
 	for (int i = 1; i <= 9 && !chosen[0]; i++) {   // already registered?
 		WCHAR n[8]; _snwprintf(n, 8, L"midi%d", i); sz = sizeof val;
 		if (!RegQueryValueExW(k, n, 0, 0, (BYTE *)val, &sz) && !_wcsicmp(val, DRIVER_DLL)) wcscpy(chosen, n);
 	}
-	for (int i = 2; i <= 9 && !chosen[0]; i++) {   // midi / midi1 are reserved for Windows (wdmaud.drv / wdmaud2.drv)
+	for (int i = 2; i <= 9 && !chosen[0]; i++) {   // an empty slot (midi / midi1 belong to Windows: wdmaud.drv / wdmaud2.drv)
 		WCHAR n[8]; _snwprintf(n, 8, L"midi%d", i); sz = sizeof val;
 		LONG r = RegQueryValueExW(k, n, 0, 0, (BYTE *)val, &sz);
 		if (r == ERROR_FILE_NOT_FOUND || (!r && (sz <= 2 || !val[0]))) {
 			if (!RegSetValueExW(k, n, 0, REG_SZ, (const BYTE *)DRIVER_DLL, (DWORD)(wcslen(DRIVER_DLL) + 1) * 2)) wcscpy(chosen, n);
 		}
 	}
+	if (!chosen[0]) {   // no empty slot: the user may pick one whose driver file is gone (never chosen without asking)
+		static WCHAR items[8][MAX_PATH + 16], table[3000]; int slot[8], n = 0;
+		_snwprintf(table, 3000, L"Windows が読み込む MIDI ドライバの登録枠（midi〜midi9 の 10 個。midi と midi1 は Windows 用）に"
+			L"空きがありません。いまの登録は次のとおりです（%ls）:\n\n", tag);
+		for (int i = 0; i <= 9; i++) {
+			WCHAR nm[8]; if (i) _snwprintf(nm, 8, L"midi%d", i); else wcscpy(nm, L"midi");
+			sz = sizeof val; int ex = 1;
+			if (RegQueryValueExW(k, nm, 0, 0, (BYTE *)val, &sz)) wcscpy(val, L"（空き）"); else ex = driver_file_exists(view, val);
+			size_t L = wcslen(table); _snwprintf(table + L, 3000 - L, L"    %ls = %ls%ls\n", nm, val, ex ? L"" : L"（ファイルなし）");
+			if (i >= 2 && !ex) { _snwprintf(items[n], MAX_PATH + 16, L"%ls（いまの登録: %ls ― ファイルなし）", nm, val); slot[n++] = i; }
+		}
+		size_t L;
+		if (!n) {   // nothing to choose: reported after all views (cmd_register)
+			WCHAR *p = wcsstr(table, L":\n\n");
+			L = wcslen(g_slotReport); _snwprintf(g_slotReport + L, 4096 - L, L"\n［%ls］\n%ls", tag, p ? p + 3 : table);
+			g_failNoChoice = 1;
+		} else {
+			L = wcslen(table);
+			_snwprintf(table + L, 3000 - L, L"\n「ファイルなし」の枠は、ドライバのファイルが見つからないため、Windows が読み込めない登録です"
+				L"（アンインストール済みのソフトの残りなど）。\n下の一覧から選ぶと、その枠を Legacy Synth Wrapper に使います。"
+				L"元の登録は、Legacy Synth Wrapper をアンインストールしたときに元に戻します。\n"
+				L"選ばない場合も、インストールは続けます（VSC パネル内蔵の MIDI プレイヤーとしては使えます）。");
+			PICK pk = { tag, table, items, n };
+			int c = pick_slot(&pk);
+			if (c >= 0) {
+				WCHAR nm[8]; _snwprintf(nm, 8, L"midi%d", slot[c]); sz = sizeof prev;
+				if (RegQueryValueExW(k, nm, 0, 0, (BYTE *)prev, &sz)) prev[0] = 0;
+				if (!RegSetValueExW(k, nm, 0, REG_SZ, (const BYTE *)DRIVER_DLL, (DWORD)(wcslen(DRIVER_DLL) + 1) * 2)) {
+					wcscpy(chosen, nm); say(L"%ls（いままで %ls）を使います（ユーザーが選択）", nm, prev);
+				}
+			} else { say(L"%ls: MIDI ドライバ枠を選ばなかったため、登録しません", tag); }
+		}
+	}
 	RegCloseKey(k);
-	if (!chosen[0]) { say(L"Drivers32 (%ls) に空きがありません（midi2〜midi9 がすべて使用中）", tag); return 0; }
+	if (!chosen[0]) {
+		HKEY o; if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, VSCW_REGKEY, 0, KEY_SET_VALUE | view, &o)) { RegDeleteValueW(o, L"Drivers32Name"); RegDeleteValueW(o, L"Drivers32Previous"); RegCloseKey(o); }
+		say(L"Drivers32 (%ls) に MIDI ドライバを登録していません（midi2〜midi9 に空きなし）", tag); return 0;
+	}
 	set_sz(HKEY_LOCAL_MACHINE, view, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Drivers.desc", DRIVER_DLL, L"Legacy Synth Wrapper");
 	set_sz(HKEY_LOCAL_MACHINE, view, VSCW_REGKEY, L"Drivers32Name", chosen);
+	if (prev[0]) set_sz(HKEY_LOCAL_MACHINE, view, VSCW_REGKEY, L"Drivers32Previous", prev);   // put back at uninstall
 	say(L"MIDI ドライバを登録しました（%ls: %ls）", tag, chosen);
 	return 1;
 }
 static void unregister_driver(REGSAM view) {
-	WCHAR name[16]; DWORD sz = sizeof name;
+	WCHAR name[16], prev[MAX_PATH] = {0}; DWORD sz = sizeof name;
 	HKEY k;
 	if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, VSCW_REGKEY, 0, KEY_READ | view, &k)) {
 		if (RegQueryValueExW(k, L"Drivers32Name", 0, 0, (BYTE *)name, &sz)) name[0] = 0;
+		sz = sizeof prev; if (RegQueryValueExW(k, L"Drivers32Previous", 0, 0, (BYTE *)prev, &sz)) prev[0] = 0;
 		RegCloseKey(k);
 	} else name[0] = 0;
 	if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, D32, 0, KEY_READ | KEY_SET_VALUE | view, &k)) return;
 	for (int i = 1; i <= 9; i++) {   // remove every entry pointing to our dll (only ours)
 		WCHAR n[8], val[MAX_PATH]; _snwprintf(n, 8, L"midi%d", i); sz = sizeof val;
-		if (!RegQueryValueExW(k, n, 0, 0, (BYTE *)val, &sz) && !_wcsicmp(val, DRIVER_DLL)) RegDeleteValueW(k, n);
+		if (!RegQueryValueExW(k, n, 0, 0, (BYTE *)val, &sz) && !_wcsicmp(val, DRIVER_DLL)) {
+			if (prev[0] && !_wcsicmp(n, name)) RegSetValueExW(k, n, 0, REG_SZ, (const BYTE *)prev, (DWORD)(wcslen(prev) + 1) * 2);   // the entry we replaced
+			else RegDeleteValueW(k, n);
+		}
 	}
 	RegCloseKey(k);
 	if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Drivers.desc", 0, KEY_SET_VALUE | view, &k)) { RegDeleteValueW(k, DRIVER_DLL); RegCloseKey(k); }
@@ -356,8 +458,17 @@ static int cmd_register(const WCHAR *dir) {
 		set_sz(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, VSCW_REGKEY, L"InstallDir", dir);
 		ok &= register_driver(KEY_WOW64_64KEY, L"64bit アプリ用");
 	}
-	if (!ok) return fail_box(L"MIDI ドライバの登録に失敗しました。\nWindows の MIDI ドライバ枠（midi2〜midi9）に空きが必要です。不要な MIDI ドライバを削除してから再度お試しください。");
-	return 0;
+	if (g_failNoChoice) {
+		static WCHAR msg[6000];
+		_snwprintf(msg, 6000, L"MIDI ポートを登録できませんでした（下の［ ］のアプリ向け）。\n\n"
+			L"Windows が読み込む MIDI ドライバの登録枠は midi〜midi9 の 10 個だけで（midi と midi1 は Windows 用）、"
+			L"midi2〜midi9 がすべてほかの MIDI ドライバで使われています。\n"
+			L"インストールは続けます。VSC パネル内蔵の MIDI プレイヤーとしては使えますが、アプリの MIDI 出力の一覧にはポートが出ません。\n\n"
+			L"使っていない MIDI ドライバ（仮想 MIDI ケーブル、ソフトウェア音源など）をアンインストールしてから、"
+			L"このセットアップをもう一度実行すると登録できます。\n%ls", g_slotReport);
+		fail_box(msg);
+	}
+	return ok ? 0 : 2;   // 2: installed without the MIDI ports
 }
 static int cmd_unregister(void) {
 	unregister_driver(KEY_WOW64_32KEY);

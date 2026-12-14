@@ -25,10 +25,18 @@ FILE *env_logf;
 int env_verbose = 1;
 volatile int env_relay;
 static CRITICAL_SECTION g_logCs; static int g_logInit;
-void env_log(const char *fmt, ...) {
+static int g_logMidLine;
+void env_log(const char *fmt, ...) {   /* each line starts with the local time */
 	if (!env_verbose || !env_logf) return;
 	if (!g_logInit) { InitializeCriticalSection(&g_logCs); g_logInit = 1; }
-	va_list a; va_start(a, fmt); EnterCriticalSection(&g_logCs); vfprintf(env_logf, fmt, a); fflush(env_logf); LeaveCriticalSection(&g_logCs); va_end(a);
+	char b[1024]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
+	EnterCriticalSection(&g_logCs);
+	for (const char *p = b; *p; ) {
+		if (!g_logMidLine) { SYSTEMTIME t; GetLocalTime(&t); fprintf(env_logf, "%02u/%02u %02u:%02u:%02u.%03u ", t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds); }
+		const char *e = strchr(p, '\n'); size_t n = e ? (size_t)(e - p + 1) : strlen(p);
+		fwrite(p, 1, n, env_logf); g_logMidLine = !e; p += n;
+	}
+	fflush(env_logf); LeaveCriticalSection(&g_logCs);
 }
 void env_trace(const char *fmt, ...) {
 	if (env_verbose < 2 || !env_logf) return;
@@ -258,6 +266,7 @@ static HMODULE WINAPI ov_LoadLibraryA(LPCSTR n) { BYTE *b = n ? env_load_library
 static HMODULE WINAPI ov_LoadLibraryW(LPCWSTR n) { char a[MAX_PATH] = ""; if (n) WideCharToMultiByte(CP_ACP, 0, n, -1, a, MAX_PATH, 0, 0); BYTE *b = n ? env_load_library(a) : 0; return b ? (HMODULE)b : LoadLibraryW(n); }
 static HMODULE WINAPI ov_LoadLibraryExA(LPCSTR n, HANDLE f, DWORD fl) { BYTE *b = (n && !(fl & (LOAD_LIBRARY_AS_DATAFILE | 0x40 | 0x20))) ? env_load_library(n) : 0; return b ? (HMODULE)b : LoadLibraryExA(n, f, fl); }
 static HMODULE WINAPI ov_LoadLibraryExW(LPCWSTR n, HANDLE f, DWORD fl) { char a[MAX_PATH] = ""; if (n) WideCharToMultiByte(CP_ACP, 0, n, -1, a, MAX_PATH, 0, 0); BYTE *b = (n && !(fl & (LOAD_LIBRARY_AS_DATAFILE | 0x40 | 0x20))) ? env_load_library(a) : 0; return b ? (HMODULE)b : LoadLibraryExW(n, f, fl); }
+static void *ovr_find(HMODULE h, const char *name);
 static FARPROC WINAPI ov_GetProcAddress(HMODULE h, LPCSTR n) {
 	if (mod_by_base(h) || ((BYTE *)h == g_exeBase && h)) {
 		FARPROC r = (ULONG_PTR)n < 0x10000 ? (FARPROC)env_export_ord((BYTE *)h, (WORD)(ULONG_PTR)n) : (FARPROC)env_export((BYTE *)h, n);
@@ -265,7 +274,8 @@ static FARPROC WINAPI ov_GetProcAddress(HMODULE h, LPCSTR n) {
 		if (!r) SetLastError(ERROR_PROC_NOT_FOUND);
 		return r;
 	}
-	return GetProcAddress(h, n);
+	void *o = (ULONG_PTR)n >= 0x10000 ? ovr_find(h, n) : 0;   /* a system function the layer stands in for (as for imports) */
+	return o ? (FARPROC)o : GetProcAddress(h, n);
 }
 static BOOL WINAPI ov_FreeLibrary(HMODULE h) { return mod_by_base(h) ? TRUE : FreeLibrary(h); }
 static ENV_EXIT_HANDLER g_exitHandler;
@@ -341,6 +351,12 @@ void env_override(const char *dll, const char *name, void *fn) {
 static int dll_is(const char *a, const char *b) {   /* "kernel32" matches "KERNEL32.dll" */
 	size_t n = strlen(b);
 	return !_strnicmp(a, b, n) && (!a[n] || !_stricmp(a + n, ".dll"));
+}
+static void *ovr_find(HMODULE h, const char *name) {
+	char p[MAX_PATH]; if (!h || !GetModuleFileNameA(h, p, MAX_PATH)) return 0;
+	const char *b = strrchr(p, '\\'); b = b ? b + 1 : p;
+	for (int i = 0; i < g_novr; i++) if (dll_is(b, g_ovr[i].dll) && !strcmp(name, g_ovr[i].name)) return g_ovr[i].fn;
+	return 0;
 }
 static void *bind0(const char *dll, const char *name, WORD ord) {
 	BYTE *b = env_load_library(dll);

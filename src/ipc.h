@@ -9,6 +9,7 @@
 #define VSCW_EVENT_NAME     L"Local\\VSC3W_MidiEvent_v1"
 #define VSCW_HOST_MUTEX     L"Local\\VSC3W_HostInstance_v1"
 #define VSCW_QUIT_EVENT     L"Local\\VSC3W_Quit_v1"
+#define VSCW_SWITCH_MUTEX   L"Local\\VSC3W_Switch_v1"  // exists while the host moves to the VSC panel
 #define VSCW_SETUP_EVENT    L"Local\\VSC3W_Setup_v1"   // ask the host to open VSC's settings applet
 #define VSCW_CONFIG_EVENT   L"Local\\VSC3W_Config_v1"  // Legacy Synth Wrapper settings changed
 #define VSCW_HOST_EXE       L"vscsynth.exe"

@@ -26,7 +26,7 @@
 #include <stdio.h>
 #include <mmsystem.h>
 
-#define ENV_VERSION "1.0.0"
+#define ENV_VERSION "1.1.7"
 
 /* ---- logging ---- */
 extern FILE *env_logf;
@@ -78,11 +78,17 @@ void env_dpi_shim_install(void);
 
 /* ---- mmdrv.c ---- */
 void env_mme_hooks(void);                        /* winmm functions an MME driver calls (before binding) */
+void env_wave_hooks(void);
+void env_dsound_hooks(void);                     /* dsound.c: the same for VSC's DirectSound output */
+void env_audio_watch(void);                      /* waveout.c: Windows' playback device notifications */
+extern volatile LONG g_defChanged;               /* bumped by them */                       /* waveout.c: VSC's wave output follows the default playback device */
 int env_mme_load(const char *driverDll);         /* like winmm: DRV_LOAD, DRV_ENABLE, DRV_OPEN, DRVM_INIT */
 int env_mme_open(void);                          /* MODM_OPEN with CALLBACK_NULL */
 void env_mme_short(DWORD m);
 void env_mme_long(BYTE *d, DWORD n);
 void env_mme_reset(void);                       /* MODM_RESET of the host's instance */
+int env_mme_is_open(void);
+void env_mme_close_main(void);                  /* close the host's instance (the driver stays loaded) */
 DWORD_PTR env_mme_open_port(void);               /* MODM_OPEN: a new instance, 0 on failure */
 void env_mme_send(DWORD_PTR port, DWORD m);
 void env_mme_sysex(DWORD_PTR port, BYTE *d, DWORD n);

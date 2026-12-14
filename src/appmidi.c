@@ -25,7 +25,7 @@ static MIDIOUTCAPSW g_caps;
 static int g_capsOk;
 #define VSC_HMO_BASE 0x56534300
 #define NMO 8
-static struct { DWORD_PTR cb, inst; DWORD flags; int open; DWORD_PTR port; } g_mo[NMO];
+static struct { DWORD_PTR cb, inst; DWORD flags; int open; DWORD_PTR port; int mt; } g_mo[NMO];
 static int slot(HMIDIOUT h) { ULONG_PTR v = (ULONG_PTR)h; return (v >= VSC_HMO_BASE + 1 && v <= VSC_HMO_BASE + NMO && g_mo[v - VSC_HMO_BASE - 1].open) ? (int)(v - VSC_HMO_BASE - 1) : -1; }
 #define IS_OURS(h) (slot(h) >= 0)
 
@@ -56,11 +56,28 @@ static int ring(void) {
 	}
 	return 0;
 }
+// "VSC panel in MT-32 mode" (Legacy Synth Wrapper settings): the panel's MIDI goes through the MT-32 map,
+// as on the "Legacy Synth Wrapper MT-32" port
+int mt32map_panel(void);
+void mt32map_open_on(DWORD_PTR port);
+void mt32map_short_on(DWORD_PTR port, DWORD m);
+void mt32map_long_on(DWORD_PTR port, BYTE *d, DWORD n);
+static const BYTE g_gsReset[] = {0xF0, 0x41, 0x10, 0x42, 0x12, 0x40, 0x00, 0x7F, 0x00, 0x41, 0xF7};
+static int mt_mode(int k) {   // follows the setting; switching sets the map up, or back to GS
+	int want = mt32map_panel();
+	if (want != g_mo[k].mt) {
+		g_mo[k].mt = want;
+		env_log("[midi] VSC panel: %s\n", want ? "MT-32 mode" : "normal mode");
+		if (want) mt32map_open_on(g_mo[k].port);
+		else if (direct()) { env_mme_sysex(g_mo[k].port, (BYTE *)g_gsReset, sizeof g_gsReset); Sleep(60); }
+	}
+	return want;
+}
 static void put(int k, BYTE type, const void *p, WORD len) {
 	if (direct()) {
 		DWORD_PTR u = g_mo[k].port;
-		if (type == VSCW_REC_SHORT) env_mme_send(u, *(DWORD *)p);
-		else if (type == VSCW_REC_LONG) env_mme_sysex(u, (BYTE *)p, len);
+		if (type == VSCW_REC_SHORT) { if (mt_mode(k)) mt32map_short_on(u, *(DWORD *)p); else env_mme_send(u, *(DWORD *)p); }
+		else if (type == VSCW_REC_LONG) { if (mt_mode(k)) mt32map_long_on(u, (BYTE *)p, len); else env_mme_sysex(u, (BYTE *)p, len); }
 		else if (type == VSCW_REC_RESET) for (int ch = 0; ch < 16; ch++) env_mme_send(u, 0xB0 | ch | (123 << 8));
 		else if (type == VSCW_REC_CLOSE) { env_mme_close_port(u); g_mo[k].port = 0; }
 		return;
@@ -102,7 +119,7 @@ static MMRESULT WINAPI am_midiOutOpen(LPHMIDIOUT ph, UINT id, DWORD_PTR c, DWORD
 	else if (!ring()) return MMSYSERR_NODRIVER;
 	g_mo[k].port = 0;
 	if (direct() && !(g_mo[k].port = env_mme_open_port())) return MMSYSERR_NOTENABLED;
-	g_mo[k].cb = (fl & CALLBACK_TYPEMASK) ? c : 0; g_mo[k].inst = inst; g_mo[k].flags = fl; g_mo[k].open = 1;
+	g_mo[k].cb = (fl & CALLBACK_TYPEMASK) ? c : 0; g_mo[k].inst = inst; g_mo[k].flags = fl; g_mo[k].open = 1; g_mo[k].mt = 0;
 	DWORD pid = GetCurrentProcessId(); put(k, VSCW_REC_OPEN, &pid, 4);
 	*ph = (HMIDIOUT)(ULONG_PTR)(VSC_HMO_BASE + 1 + k); cb(k, MOM_OPEN, 0);
 	return MMSYSERR_NOERROR;

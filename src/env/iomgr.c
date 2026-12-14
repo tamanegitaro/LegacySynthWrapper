@@ -29,6 +29,14 @@ static DWORD nt_err(LONG st) { if (!pNtErr) pNtErr = (RTLNTSTATUSTODOSERROR)GetP
 static CRITICAL_SECTION cancelLock;
 void w32_log(const char *fmt, ...) { if (!env_verbose || !env_logf) return; va_list a; va_start(a, fmt); vfprintf(env_logf, fmt, a); va_end(a); fflush(env_logf); }
 void *w32_alloc(SIZE_T n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
+int w32_readable(const void *p, unsigned long n) {   /* the whole range is committed and readable */
+	const BYTE *a = p, *e = a + n;
+	while (a < e) {
+		MEMORY_BASIC_INFORMATION mi; if (!VirtualQuery(a, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+		a = (const BYTE *)mi.BaseAddress + mi.RegionSize;
+	}
+	return 1;
+}
 void w32_free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 void w32_lock(void) { EnterCriticalSection(&cancelLock); }
 void w32_unlock(void) { LeaveCriticalSection(&cancelLock); }
@@ -75,7 +83,10 @@ static LONG CALLBACK veh(EXCEPTION_POINTERS *e) {
 	if (a >= gDrv && a < gDrv + gDrvSize) {
 		if ((c == EXCEPTION_PRIV_INSTRUCTION || c == EXCEPTION_ACCESS_VIOLATION) && env_emulate_instruction(e->ExceptionRecord, e->ContextRecord) == ExceptionContinueExecution)
 			return EXCEPTION_CONTINUE_EXECUTION;
-		env_log("[kern] exception %08lx in driver at +%lx\n", c, (unsigned long)(a - gDrv));
+		ULONG_PTR rw = e->ExceptionRecord->NumberParameters >= 2 ? e->ExceptionRecord->ExceptionInformation[0] : 9, da = e->ExceptionRecord->NumberParameters >= 2 ? e->ExceptionRecord->ExceptionInformation[1] : 0;
+		MEMORY_BASIC_INFORMATION mi = {0}; VirtualQuery((void *)da, &mi, sizeof mi);
+		env_log("[kern] exception %08lx in driver at +%lx (%s %08lx: state %lx protect %lx, region %p size %lx, thread %lu)\n", c, (unsigned long)(a - gDrv),
+			rw == 0 ? "read" : rw == 1 ? "write" : rw == 8 ? "execute" : "?", (unsigned long)da, mi.State, mi.Protect, mi.AllocationBase, (unsigned long)mi.RegionSize, GetCurrentThreadId());
 	}
 	return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -192,7 +203,7 @@ static BOOL WINAPI io_DeviceIoControl(HANDLE h, DWORD code, LPVOID in, DWORD inl
 	LONG st = kern_ioctl(c, d->fo, code, in, inl, out, outl);
 	if (st == STATUS_PENDING) { SetLastError(ERROR_IO_PENDING); return FALSE; }
 	if (ret) *ret = (DWORD)ov->InternalHigh;
-	if (st < 0) { SetLastError(nt_err(st)); return FALSE; }
+	if (st < 0) { if (ov->Internal == STATUS_PENDING) ov->Internal = st; if (!c->done) free(c); SetLastError(nt_err(st)); return FALSE; }
 	return TRUE;
 }
 typedef struct { LPOVERLAPPED_COMPLETION_ROUTINE cr; DWORD err, n; LPOVERLAPPED ov; } RAPC;

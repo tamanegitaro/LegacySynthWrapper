@@ -63,6 +63,7 @@ void mt32map_gs_reset_seen(void);
 void mt32map_short(DWORD m);
 void mt32map_long(BYTE *d, DWORD n);
 static volatile LONG g_cfgChanged, g_mtUsed;
+static int g_clients;   // applications that have the ports open
 static void send_short(BYTE port, DWORD m) { if (port == VSCW_PORT_MT32) mt32map_short(m); else vsc_short(m); }
 static void send_long(BYTE port, BYTE *d, DWORD n) {
 	if (port == VSCW_PORT_MT32) { mt32map_long(d, n); return; }
@@ -81,9 +82,21 @@ static void vsc_defaults(void) {
 }
 
 // ---------------- ring processing ----------------
+// the host's instance of VSC's MIDI driver is open only while applications use the ports, as each application
+// had its own instance on Windows XP: VSC's audio conversion (VSC panel) needs every instance closed
+static void inst_need(void) {
+	if (env_mme_is_open()) return;
+	if (env_mme_open()) { w32_log("[synth] MIDI instance opened (applications)\n"); mt32map_gs_reset_seen(); }
+	else w32_log("[synth] MIDI instance could not be opened\n");
+}
+static void inst_release(void) {
+	if (!env_mme_is_open()) return;
+	env_mme_close_main();
+	w32_log("[synth] MIDI instance closed (no applications)\n");
+}
 static void process_ring(void) {
 	BYTE buf[65536 + 8];
-	if (InterlockedExchange(&g_cfgChanged, 0)) { mt32map_load_options(); if (g_mtUsed) mt32map_open(); }
+	if (InterlockedExchange(&g_cfgChanged, 0)) { mt32map_load_options(); if (g_mtUsed && env_mme_is_open()) mt32map_open(); }
 	while (g_ring->rpos != g_ring->wpos) {
 		DWORD r = (DWORD)g_ring->rpos, sz = g_ring->size;
 		VSCW_REC h; BYTE *hp = (BYTE *)&h;
@@ -94,12 +107,17 @@ static void process_ring(void) {
 		MemoryBarrier();
 		g_ring->rpos = (LONG)r;
 		switch (h.type) {
-		case VSCW_REC_SHORT: send_short(h.port, *(DWORD *)buf); break;
-		case VSCW_REC_LONG: send_long(h.port, buf, h.len); break;
-		case VSCW_REC_OPEN: if (h.port == VSCW_PORT_MT32) { g_mtUsed = 1; mt32map_open(); } break;
+		case VSCW_REC_SHORT: inst_need(); send_short(h.port, *(DWORD *)buf); break;
+		case VSCW_REC_LONG: inst_need(); send_long(h.port, buf, h.len); break;
+		case VSCW_REC_OPEN: g_clients++; inst_need(); if (h.port == VSCW_PORT_MT32) { g_mtUsed = 1; mt32map_open(); } break;
 		// one VSC instance is shared by all applications: midiOutReset / midiOutClose of an application become
 		// MODM_RESET of that instance, handled by VSC's own driver
-		case VSCW_REC_CLOSE: case VSCW_REC_RESET: env_mme_reset(); break;
+		case VSCW_REC_RESET: env_mme_reset(); break;
+		case VSCW_REC_CLOSE:
+			env_mme_reset();
+			if (g_clients > 0) g_clients--;
+			if (!g_clients) inst_release();
+			break;
 		}
 	}
 }
@@ -238,6 +256,7 @@ static DWORD WINAPI host_thread(LPVOID p) {
 		env_device_server_start();
 	}
 	w32_log("[synth] engine ready\n");
+	env_mme_close_main();   // opened again when an application uses the ports
 
 	// shared memory server (if apps still hold the old section, the same memory is reused)
 	g_map = CreateFileMappingW(INVALID_HANDLE_VALUE, open_sa(), PAGE_READWRITE, 0, sizeof(VSCW_RING), VSCW_MAP_NAME);
@@ -257,22 +276,71 @@ static DWORD WINAPI host_thread(LPVOID p) {
 	HANDLE setupEv = CreateEventW(open_sa(), FALSE, FALSE, VSCW_SETUP_EVENT);
 	HANDLE cfgEv = CreateEventW(open_sa(), FALSE, FALSE, VSCW_CONFIG_EVENT);
 	HANDLE waits[3] = { g_quit, setupEv, cfgEv };
+	const char *why = "WM_QUIT";
 	for (;;) {
 		DWORD r = MsgWaitForMultipleObjectsEx(3, waits, 1000, QS_ALLINPUT, MWMO_ALERTABLE | MWMO_INPUTAVAILABLE);
-		if (r == WAIT_OBJECT_0) break;
+		if (r == WAIT_OBJECT_0) { why = g_exiting ? "the program ended" : "quit request (/quit, /panel, setup)"; break; }
 		if (r == WAIT_OBJECT_0 + 1) helper_spawn("RUNDLL32.EXE SHELL32.DLL,Control_RunDLL vsc32cnf.cpl,@0", SW_SHOWNORMAL);
 		if (r == WAIT_OBJECT_0 + 2) { InterlockedExchange(&g_cfgChanged, 1); SetEvent(g_event); }   // settings changed (applied by the MIDI thread)
 		MSG m; int quitMsg = 0;
 		while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) quitMsg = 1; TranslateMessage(&m); DispatchMessageW(&m); }
 		if (quitMsg) break;
 	}
-	w32_log("[synth] exiting\n");
+	w32_log("[synth] exiting: %s\n", why);
 	g_ring->ready = 0;
 	SetEvent(g_quit); WaitForSingleObject(rt, 3000);
 	env_mme_close();
 	if (!g_exiting) ExitProcess(0);   // ends the program the host lives in, as logging off did
 	return 0;
 }
+// ---------------- why a host ends (written to vscsynth.log) ----------------
+// Serious exceptions anywhere in the process (first chance: before any handler runs), and the process ending.
+// Only the code, the thread and the module + offset of the address are recorded (exceptions in VSC's driver are
+// recorded by the layer as "[kern] exception").
+static volatile LONG g_excLogged;
+static void addr_where(void *a, char *out, int n) {
+	HMODULE m = 0; char path[MAX_PATH] = "?";
+	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m) && m) {
+		GetModuleFileNameA(m, path, MAX_PATH); const char *b = strrchr(path, '\\');
+		snprintf(out, n, "%s+%lx", b ? b + 1 : path, (unsigned long)((BYTE *)a - (BYTE *)m));
+	} else snprintf(out, n, "%p (no module)", a);
+}
+static LONG CALLBACK watch_veh(EXCEPTION_POINTERS *e) {
+	DWORD c = e->ExceptionRecord->ExceptionCode;
+	if (c < 0xC0000000 || c == 0xC0000096 /* privileged instruction: emulated by the layer */) return EXCEPTION_CONTINUE_SEARCH;
+	if (InterlockedIncrement(&g_excLogged) > 30) return EXCEPTION_CONTINUE_SEARCH;
+	char w[MAX_PATH + 32]; addr_where(e->ExceptionRecord->ExceptionAddress, w, sizeof w);
+	char acc[48] = "";
+	if (c == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2)
+		snprintf(acc, sizeof acc, " (%s %08lx)", e->ExceptionRecord->ExceptionInformation[0] ? "write" : "read", (unsigned long)e->ExceptionRecord->ExceptionInformation[1]);
+	w32_log("[watch] exception %08lx at %s, thread %lu%s\n", c, w, GetCurrentThreadId(), acc);
+	if (c != 0xC0000096 && g_excLogged <= 5) {   // return addresses on the stack: which module called (module + offset only)
+		DWORD *sp = (DWORD *)e->ContextRecord->Esp; char line[600] = ""; int k = 0;
+		for (int i = 0; i < 256 && k < 10; i++) {
+			MEMORY_BASIC_INFORMATION mi; if (!VirtualQuery(sp + i, &mi, sizeof mi) || mi.State != MEM_COMMIT) break;
+			DWORD v = sp[i]; HMODULE m = 0;
+			if (v > 0x10000 && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)v, &m) && m) {
+				char w2[MAX_PATH + 32]; addr_where((void *)v, w2, sizeof w2);
+				if (strlen(line) + strlen(w2) + 4 < sizeof line) { strcat(line, " "); strcat(line, w2); } k++;
+			}
+		}
+		w32_log("[watch]   stack:%s\n", line);
+	}
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+static LPTOP_LEVEL_EXCEPTION_FILTER g_prevFilter;
+static LONG WINAPI watch_unhandled(EXCEPTION_POINTERS *e) {
+	char w[MAX_PATH + 32]; addr_where(e->ExceptionRecord->ExceptionAddress, w, sizeof w);
+	w32_log("[watch] UNHANDLED exception %08lx at %s, thread %lu - the process ends\n", e->ExceptionRecord->ExceptionCode, w, GetCurrentThreadId());
+	return g_prevFilter ? g_prevFilter(e) : EXCEPTION_CONTINUE_SEARCH;
+}
+static void watch_atexit(void) { w32_log("[watch] process exit (ExitProcess)\n"); }
+static void host_watch_install(void) {
+	AddVectoredExceptionHandler(0, watch_veh);   // after the layer's handlers
+	g_prevFilter = SetUnhandledExceptionFilter(watch_unhandled);
+	atexit(watch_atexit);
+}
+
 // called by the layer (env_attach) in the start-up program's process, before the program's entry point runs
 void appmidi_install(int inProcessDriver);
 int host_role_init(const char *dir, int bg, int panelMode) {
@@ -285,8 +353,17 @@ int host_role_init(const char *dir, int bg, int panelMode) {
 	CreateDirectoryA(g_logDir, 0);
 	HANDLE inst = CreateMutexW(open_sa(), TRUE, VSCW_HOST_MUTEX);
 	if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(inst); return 2; }   // a host is already running
-	char logp[MAX_PATH]; snprintf(logp, MAX_PATH, "%s\\vscsynth.log", g_logDir);
+	// keep the logs of the previous hosts (vscsynth.1.log is the one before this, up to vscsynth.9.log):
+	// when a host ends unexpectedly, the MIDI driver starts a new one, and its log must not replace the old one
+	char logp[MAX_PATH], from[MAX_PATH], to[MAX_PATH];
+	for (int i = 9; i >= 1; i--) {
+		if (i == 1) snprintf(from, MAX_PATH, "%s\\vscsynth.log", g_logDir); else snprintf(from, MAX_PATH, "%s\\vscsynth.%d.log", g_logDir, i - 1);
+		snprintf(to, MAX_PATH, "%s\\vscsynth.%d.log", g_logDir, i);
+		MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING);
+	}
+	snprintf(logp, MAX_PATH, "%s\\vscsynth.log", g_logDir);
 	g_logf = fopen(logp, "w");
+	host_watch_install();
 	if (!verbose) verbose = 1;
 	{ OSVERSIONINFOW v = { sizeof v }; LONG (WINAPI *rgv)(OSVERSIONINFOW *) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
 	  if (rgv) rgv(&v); w32_log("[synth] Legacy Synth Wrapper %s, Windows %lu.%lu.%lu, pid %lu (%s)\n", ENV_VERSION, v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber, GetCurrentProcessId(), GetCommandLineA()); }
